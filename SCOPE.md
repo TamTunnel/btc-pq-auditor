@@ -37,6 +37,7 @@ btc-pq-auditor/
 │       └── ci.yml              # cargo test, cargo fmt --check, cargo clippy
 ├── crates/
 │   ├── pq-core/                # Pure zero-IO library (WASM-ready): classifier, descriptors, vByte/crisis math, BIP 329
+│   ├── pq-wasm/                # Thin wasm-bindgen wrapper over pq-core for apps/web-checker
 │   ├── pq-chain/               # Stateless chain adapters: Electrum, Esplora, Bitcoin Core RPC, Offline JSON
 │   ├── pq-planner/             # Privacy cluster isolation, fee-throttled batching, unsigned BIP 174 PSBT builder
 │   ├── pq-report/              # Deterministic exporters: JSON, Tax-Lot CSV, self-contained print-ready HTML

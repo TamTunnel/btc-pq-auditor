@@ -19,6 +19,11 @@
           │    pq-core     │  (Pure zero-IO domain engine; compiles to WASM)
           └────────────────┘
                   ▲
+                  │
+          ┌───────┴────────┐
+          │    pq-wasm     │  (Thin wasm-bindgen wrapper)
+          └───────┬────────┘
+                  ▲
                   │ (wasm-pack)
           ┌───────┴────────┐
           │  web-checker   │  (Static Vite + React + Tailwind SPA)

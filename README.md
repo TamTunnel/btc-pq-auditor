@@ -91,9 +91,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 # Build release binaries
 cargo build --release --workspace
+
+# Check WASM compilation (requires: rustup target add wasm32-unknown-unknown)
+cargo check -p pq-core -p pq-wasm --target wasm32-unknown-unknown
 ```
 
-*(Note: Live Regtest integration tests requiring `bitcoind` are gated behind `#[ignore]` so `cargo test --workspace` stays 100% deterministic and offline.)*
+*(Note: On macOS, linking `secp256k1-sys` into a `.wasm` binary via `wasm-pack` requires Homebrew LLVM's archiver/compiler (`CC_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/clang AR_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/llvm-ar`), as Apple's `ar` does not index `wasm32` objects. Live Regtest integration tests requiring `bitcoind` are gated behind `#[ignore]` so `cargo test --workspace` stays 100% deterministic and offline.)*
 
 ---
 
