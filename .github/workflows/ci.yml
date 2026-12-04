@@ -25,3 +25,30 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run deterministic unit tests (offline)
         run: cargo test --workspace
+
+  wasm-and-web:
+    name: WASM Build & Web Checker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install clang/llvm for wasm32 secp256k1-sys
+        run: sudo apt-get update && sudo apt-get install -y clang llvm
+      - name: Check pq-core and pq-wasm for wasm32
+        run: cargo check -p pq-core -p pq-wasm --target wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: Build WASM package for web-checker
+        env:
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
+        run: wasm-pack build crates/pq-wasm --target web --out-dir ../../apps/web-checker/src/wasm
+      - name: Install web-checker dependencies and build
+        working-directory: apps/web-checker
+        run: npm ci && npm run build

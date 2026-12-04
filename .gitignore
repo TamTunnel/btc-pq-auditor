@@ -7,3 +7,5 @@
 node_modules/
 apps/web-checker/dist/
 apps/web-checker/pkg/
+apps/web-checker/src/wasm/
+*.tsbuildinfo

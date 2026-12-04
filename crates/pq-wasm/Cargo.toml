@@ -1,0 +1,15 @@
+[package]
+name = "pq-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thin wasm-bindgen bridge exposing pq-core to apps/web-checker with zero duplicated domain logic"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pq-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2"
