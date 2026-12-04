@@ -10,6 +10,7 @@ name = "pq-cli"
 path = "src/main.rs"
 
 [dependencies]
+bitcoin.workspace = true
 clap.workspace = true
 pq-chain.workspace = true
 pq-core.workspace = true

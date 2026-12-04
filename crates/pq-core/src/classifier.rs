@@ -474,6 +474,24 @@ mod tests {
         let reused_nested =
             classify_script(&p2sh_script, &reused(1), Some(DescriptorHint::NestedWpkh));
         assert_eq!(reused_nested.risk_tier, RiskTier::High);
+        assert_eq!(
+            reused_nested.exposure_vector,
+            ExposureVector::LongRangeHistoricalSpend
+        );
+
+        let mempool_nested = classify_script(
+            &p2sh_script,
+            &AddressSpendHistory {
+                confirmed_spend_count: 0,
+                has_unconfirmed_spend: true,
+            },
+            Some(DescriptorHint::NestedWpkh),
+        );
+        assert_eq!(mempool_nested.risk_tier, RiskTier::High);
+        assert_eq!(
+            mempool_nested.exposure_vector,
+            ExposureVector::ActiveMempoolSpend
+        );
     }
 
     #[test]

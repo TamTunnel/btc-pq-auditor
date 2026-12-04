@@ -8,4 +8,6 @@ description = "Privacy cluster isolation, fee-throttled batching, and unsigned B
 [dependencies]
 bitcoin.workspace = true
 pq-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
