@@ -20,8 +20,9 @@ use std::str::FromStr;
 use bitcoin::address::NetworkUnchecked;
 use bitcoin::{Address, Network, ScriptBuf};
 use pq_core::{
-    analyze_descriptor, derive_watch_only_address, normalize_to_descriptors, parse_bip329_jsonl,
-    AuditSnapshot, DescriptorAnalysis, DescriptorHint, PqCoreError, UtxoRecord,
+    analyze_descriptor, derive_definite_descriptor, derive_watch_only_address,
+    normalize_to_descriptors, parse_bip329_jsonl, AuditSnapshot, DescriptorAnalysis,
+    DescriptorHint, PqCoreError, UtxoRecord,
 };
 use thiserror::Error;
 
@@ -227,7 +228,13 @@ where
 
         loop {
             let (spk, addr_opt) = derive_watch_only_address(branch_desc, index, opts.network)?;
+            let definite_desc = derive_definite_descriptor(branch_desc, index)?;
             let (had_activity, mut utxos) = query_script(&spk, addr_opt.as_deref(), hint)?;
+            for u in &mut utxos {
+                if u.descriptor.is_none() {
+                    u.descriptor = Some(definite_desc.clone());
+                }
+            }
             all_utxos.append(&mut utxos);
 
             if !has_wildcard {

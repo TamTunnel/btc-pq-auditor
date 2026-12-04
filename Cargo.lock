@@ -592,6 +592,7 @@ name = "pq-planner"
 version = "0.1.0"
 dependencies = [
  "bitcoin",
+ "miniscript",
  "pq-core",
  "serde",
  "serde_json",

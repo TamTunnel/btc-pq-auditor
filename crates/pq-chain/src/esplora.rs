@@ -171,6 +171,7 @@ pub fn parse_esplora_utxos_json(
             script_pubkey_hex: spk_hex.clone(),
             address: address.map(str::to_owned),
             descriptor_hint: hint,
+            descriptor: None,
             spend_history: history,
             label: None,
         })

@@ -25,6 +25,10 @@ pub struct UtxoRecord {
     /// Optional descriptor hint when known (`NestedWpkh`, `NestedWsh`, `MultisigOrScript`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub descriptor_hint: Option<DescriptorHint>,
+    /// Optional definite output descriptor for this UTXO (no wildcards), used to populate
+    /// BIP 174 PSBT `redeem_script`, `witness_script`, and `bip32_derivation` metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub descriptor: Option<String>,
     /// Spend & mempool history for this locking script/address.
     #[serde(default)]
     pub spend_history: AddressSpendHistory,
@@ -58,6 +62,9 @@ pub struct AssessedUtxo {
     pub value_sat: u64,
     /// Optional address string.
     pub address: Option<String>,
+    /// Optional definite output descriptor propagated from [`UtxoRecord`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub descriptor: Option<String>,
     /// Resolved privacy cluster label (from UTXO or BIP 329 `output`/`addr` match).
     pub privacy_label: Option<String>,
     /// Classification result.
@@ -185,6 +192,7 @@ pub fn audit_snapshot(snapshot: &AuditSnapshot) -> AuditSummary {
             outpoint: utxo.outpoint.clone(),
             value_sat: utxo.value_sat,
             address: utxo.address.clone(),
+            descriptor: utxo.descriptor.clone(),
             privacy_label,
             assessment,
         });
@@ -221,6 +229,7 @@ mod tests {
                             .to_string(),
                     address: None,
                     descriptor_hint: None,
+                    descriptor: None,
                     spend_history: AddressSpendHistory::default(),
                     label: None,
                 },
@@ -231,6 +240,7 @@ mod tests {
                     script_pubkey_hex: "0014751e76e8199196d454941c45d1b3a323f1433bd6".to_string(),
                     address: Some("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".to_string()),
                     descriptor_hint: None,
+                    descriptor: None,
                     spend_history: AddressSpendHistory {
                         confirmed_spend_count: 1,
                         has_unconfirmed_spend: false,
@@ -244,6 +254,7 @@ mod tests {
                     script_pubkey_hex: "0014751e76e8199196d454941c45d1b3a323f1433bd6".to_string(),
                     address: None,
                     descriptor_hint: None,
+                    descriptor: None,
                     spend_history: AddressSpendHistory::default(),
                     label: None,
                 },
@@ -254,6 +265,7 @@ mod tests {
                     script_pubkey_hex: "51024e73".to_string(),
                     address: None,
                     descriptor_hint: None,
+                    descriptor: None,
                     spend_history: AddressSpendHistory::default(),
                     label: None,
                 },

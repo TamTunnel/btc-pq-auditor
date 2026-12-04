@@ -82,6 +82,7 @@ impl ElectrumBackend {
                 script_pubkey_hex: spk_hex.clone(),
                 address: address_opt.map(str::to_owned),
                 descriptor_hint: hint,
+                descriptor: None,
                 spend_history,
                 label: None,
             })

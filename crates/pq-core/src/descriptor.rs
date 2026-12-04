@@ -241,6 +241,24 @@ pub fn derive_watch_only_scripts(
     Ok(out)
 }
 
+/// Derive a wildcard-free (definite) descriptor string at `index` while preserving
+/// master fingerprints and BIP 32 derivation paths.
+pub fn derive_definite_descriptor(desc_str: &str, index: u32) -> Result<String, PqCoreError> {
+    ensure_no_private_material(desc_str)?;
+    let desc = Descriptor::<DescriptorPublicKey>::from_str(desc_str.trim())
+        .map_err(|e| PqCoreError::InvalidDescriptor(e.to_string()))?;
+    if desc.is_multipath() {
+        return Err(PqCoreError::InvalidDescriptor(
+            "multipath descriptor must be normalized into single branches first".to_string(),
+        ));
+    }
+    let effective_idx = if desc.has_wildcard() { index } else { 0 };
+    let definite = desc
+        .at_derivation_index(effective_idx)
+        .map_err(|e| PqCoreError::InvalidDescriptor(e.to_string()))?;
+    Ok(definite.to_string())
+}
+
 /// Derive a single `(ScriptBuf, Option<Address>)` at `index` for the specified [`Network`].
 pub fn derive_watch_only_address(
     desc_str: &str,

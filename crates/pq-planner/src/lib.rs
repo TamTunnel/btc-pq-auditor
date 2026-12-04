@@ -11,11 +11,14 @@ use bitcoin::hex::FromHex;
 use bitcoin::psbt::Psbt;
 use bitcoin::transaction::Version;
 use bitcoin::{Amount, Network, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Witness};
+use miniscript::descriptor::{DefiniteDescriptorKey, Descriptor, DescriptorPublicKey};
+use miniscript::psbt::{PsbtInputExt, PsbtOutputExt};
 use pq_core::audit::AssessedUtxo;
 use pq_core::fees::{estimated_input_vbytes, estimated_output_vbytes};
 use pq_core::{
-    check_destination_safety, classify_script, derive_watch_only_address, normalize_to_descriptors,
-    AddressSpendHistory, AuditSummary, PqCoreError, RiskTier, ScriptClass,
+    analyze_descriptor, check_destination_safety, classify_script, derive_watch_only_address,
+    normalize_to_descriptors, AddressSpendHistory, AuditSummary, PqCoreError, RiskTier,
+    ScriptClass,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -405,10 +408,15 @@ pub fn build_migration_plan(
                 continue;
             }
 
+            let outputs = [PsbtOutputTarget {
+                script_pubkey: dest_spk.clone(),
+                value_sat: output_sat,
+                descriptor: Some((dest_external.as_str(), dest_index)),
+            }];
             let psbt = build_unsigned_psbt(
                 chunk,
                 raw_utxos,
-                &[(dest_spk.clone(), output_sat)],
+                &outputs,
                 config.dust_threshold_sat,
                 config.max_fee_sat,
             )?;
@@ -525,7 +533,7 @@ pub fn build_unsigned_psbt_with_change(
             ))
         })?;
 
-    let mut outputs = vec![(req.dest_spk.clone(), req.send_amount_sat)];
+    let mut safe_change_branch: Option<(ScriptBuf, String)> = None;
     if remainder >= req.dust_threshold_sat {
         let ch_desc = req
             .change_descriptor
@@ -534,7 +542,20 @@ pub fn build_unsigned_psbt_with_change(
             })?;
         let (safe_ch_desc, _) = validate_safe_target_descriptor(ch_desc, "change")?;
         let (ch_spk, _) = derive_watch_only_address(&safe_ch_desc, req.change_index, req.network)?;
-        outputs.push((ch_spk, remainder));
+        safe_change_branch = Some((ch_spk, safe_ch_desc));
+    }
+
+    let mut outputs: Vec<PsbtOutputTarget<'_>> = vec![PsbtOutputTarget {
+        script_pubkey: req.dest_spk.clone(),
+        value_sat: req.send_amount_sat,
+        descriptor: None,
+    }];
+    if let Some((ref ch_spk, ref ch_desc)) = safe_change_branch {
+        outputs.push(PsbtOutputTarget {
+            script_pubkey: ch_spk.clone(),
+            value_sat: remainder,
+            descriptor: Some((ch_desc.as_str(), req.change_index)),
+        });
     }
 
     build_unsigned_psbt(
@@ -546,10 +567,73 @@ pub fn build_unsigned_psbt_with_change(
     )
 }
 
+struct PsbtOutputTarget<'a> {
+    script_pubkey: ScriptBuf,
+    value_sat: u64,
+    descriptor: Option<(&'a str, u32)>,
+}
+
+fn parse_definite_descriptor(
+    desc_str: &str,
+    index: Option<u32>,
+) -> Result<Descriptor<DefiniteDescriptorKey>, String> {
+    analyze_descriptor(desc_str).map_err(|e| e.to_string())?;
+    let desc = Descriptor::<DescriptorPublicKey>::from_str(desc_str.trim())
+        .map_err(|e| format!("invalid descriptor: {e}"))?;
+    if desc.is_multipath() {
+        return Err(
+            "multipath descriptor must be normalized into a single branch first".to_string(),
+        );
+    }
+    let effective_index = match (desc.has_wildcard(), index) {
+        (true, None) => {
+            return Err(
+                "UTXO descriptor contains wildcard '*' without a concrete index".to_string(),
+            );
+        }
+        (true, Some(i)) => i,
+        (false, _) => 0,
+    };
+    desc.at_derivation_index(effective_index)
+        .map_err(|e| format!("failed to derive definite descriptor: {e}"))
+}
+
+/// Attach `redeem_script`, `witness_script`, and `bip32_derivation` metadata to a PSBT output
+/// from a validated non-Taproot descriptor and child derivation `index`.
+pub fn attach_output_descriptor(
+    psbt: &mut Psbt,
+    output_index: usize,
+    descriptor: &str,
+    index: u32,
+) -> Result<(), PlannerError> {
+    let (safe_desc, _) = validate_safe_target_descriptor(descriptor, "destination")?;
+    let definite = parse_definite_descriptor(&safe_desc, Some(index)).map_err(|reason| {
+        PlannerError::UnsafeDescriptor {
+            role: "destination",
+            reason,
+        }
+    })?;
+    let txout = psbt.unsigned_tx.output.get(output_index).ok_or_else(|| {
+        PlannerError::SanityCheckFailed(format!("output index {output_index} out of bounds"))
+    })?;
+    let psbt_out = psbt.outputs.get_mut(output_index).ok_or_else(|| {
+        PlannerError::SanityCheckFailed(format!("PSBT output index {output_index} out of bounds"))
+    })?;
+    let derived = psbt_out
+        .update_with_descriptor_unchecked(&definite)
+        .map_err(|e| PlannerError::SanityCheckFailed(e.to_string()))?;
+    if derived.script_pubkey() != txout.script_pubkey {
+        return Err(PlannerError::SanityCheckFailed(format!(
+            "output {output_index} descriptor scriptPubKey does not match transaction output"
+        )));
+    }
+    Ok(())
+}
+
 fn build_unsigned_psbt(
     inputs: &[&AssessedUtxo],
     raw_scripts: &BTreeMap<String, String>,
-    outputs: &[(ScriptBuf, u64)],
+    outputs: &[PsbtOutputTarget<'_>],
     dust_threshold_sat: u64,
     max_fee_sat: Option<u64>,
 ) -> Result<Psbt, PlannerError> {
@@ -591,9 +675,9 @@ fn build_unsigned_psbt(
 
     let tx_outs: Vec<TxOut> = outputs
         .iter()
-        .map(|(spk, val)| TxOut {
-            value: Amount::from_sat(*val),
-            script_pubkey: spk.clone(),
+        .map(|target| TxOut {
+            value: Amount::from_sat(target.value_sat),
+            script_pubkey: target.script_pubkey.clone(),
         })
         .collect();
 
@@ -606,8 +690,50 @@ fn build_unsigned_psbt(
 
     let mut psbt = Psbt::from_unsigned_tx(unsigned_tx)
         .map_err(|e| PlannerError::SanityCheckFailed(e.to_string()))?;
-    for (idx, wutxo) in witness_utxos.into_iter().enumerate() {
+    for (idx, (u, wutxo)) in inputs.iter().zip(witness_utxos).enumerate() {
+        let expected_spk = wutxo.script_pubkey.clone();
         psbt.inputs[idx].witness_utxo = Some(wutxo);
+
+        if let Some(desc_str) = u.descriptor.as_deref() {
+            let definite = parse_definite_descriptor(desc_str, None).map_err(|reason| {
+                PlannerError::InvalidUtxoData {
+                    outpoint: u.outpoint.clone(),
+                    reason,
+                }
+            })?;
+            let derived = psbt.inputs[idx]
+                .update_with_descriptor_unchecked(&definite)
+                .map_err(|e| PlannerError::InvalidUtxoData {
+                    outpoint: u.outpoint.clone(),
+                    reason: e.to_string(),
+                })?;
+            if derived.script_pubkey() != expected_spk {
+                return Err(PlannerError::InvalidUtxoData {
+                    outpoint: u.outpoint.clone(),
+                    reason: "UTXO descriptor scriptPubKey does not match UTXO scriptPubKey"
+                        .to_string(),
+                });
+            }
+        }
+    }
+
+    for (out_idx, target) in outputs.iter().enumerate() {
+        if let Some((desc_str, child_idx)) = target.descriptor {
+            let definite =
+                parse_definite_descriptor(desc_str, Some(child_idx)).map_err(|reason| {
+                    PlannerError::SanityCheckFailed(format!(
+                        "invalid output {out_idx} descriptor: {reason}"
+                    ))
+                })?;
+            let derived = psbt.outputs[out_idx]
+                .update_with_descriptor_unchecked(&definite)
+                .map_err(|e| PlannerError::SanityCheckFailed(e.to_string()))?;
+            if derived.script_pubkey() != psbt.unsigned_tx.output[out_idx].script_pubkey {
+                return Err(PlannerError::SanityCheckFailed(format!(
+                    "output {out_idx} descriptor scriptPubKey mismatch"
+                )));
+            }
+        }
     }
 
     validate_psbt_sanity(&psbt, dust_threshold_sat, max_fee_sat)?;
@@ -640,6 +766,26 @@ pub fn validate_psbt_sanity(
         let wutxo = input.witness_utxo.as_ref().ok_or_else(|| {
             PlannerError::SanityCheckFailed(format!("input {idx} missing witness_utxo"))
         })?;
+        if let Some(rs) = &input.redeem_script {
+            if !wutxo.script_pubkey.is_p2sh() || rs.to_p2sh() != wutxo.script_pubkey {
+                return Err(PlannerError::SanityCheckFailed(format!(
+                    "input {idx} redeem_script does not match P2SH scriptPubKey"
+                )));
+            }
+            if let Some(ws) = &input.witness_script {
+                if !rs.is_p2wsh() || ws.to_p2wsh() != *rs {
+                    return Err(PlannerError::SanityCheckFailed(format!(
+                        "input {idx} witness_script does not match nested P2SH-P2WSH redeem_script"
+                    )));
+                }
+            }
+        } else if let Some(ws) = &input.witness_script {
+            if !wutxo.script_pubkey.is_p2wsh() || ws.to_p2wsh() != wutxo.script_pubkey {
+                return Err(PlannerError::SanityCheckFailed(format!(
+                    "input {idx} witness_script does not match P2WSH scriptPubKey"
+                )));
+            }
+        }
         total_in = total_in.saturating_add(wutxo.value.to_sat());
     }
 
@@ -723,6 +869,7 @@ mod tests {
                             .to_string(),
                     ),
                     descriptor_hint: None,
+                    descriptor: None,
                     spend_history: AddressSpendHistory::default(),
                     label: None,
                 },
@@ -733,6 +880,7 @@ mod tests {
                     script_pubkey_hex: "0014751e76e8199196d454941c45d1b3a323f1433bd6".to_string(),
                     address: Some("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".to_string()),
                     descriptor_hint: None,
+                    descriptor: None,
                     spend_history: AddressSpendHistory {
                         confirmed_spend_count: 1,
                         has_unconfirmed_spend: false,
@@ -748,6 +896,7 @@ mod tests {
                             .to_string(),
                     address: None,
                     descriptor_hint: None,
+                    descriptor: None,
                     spend_history: AddressSpendHistory::default(),
                     label: Some("kyc-vault".to_string()),
                 },
@@ -864,7 +1013,7 @@ mod tests {
         ));
 
         // Valid fresh P2WPKH change descriptor succeeds and produces 2 non-Taproot outputs.
-        let safe_ch = format!("wpkh({DEST_XPUB}/1/*)");
+        let safe_ch = format!("wpkh([deadbeef/84'/0'/0']{DEST_XPUB}/1/*)");
         let psbt = build_unsigned_psbt_with_change(
             &[u0],
             &raw_scripts,
@@ -872,7 +1021,7 @@ mod tests {
                 dest_spk,
                 send_amount_sat: 200_000,
                 change_descriptor: Some(&safe_ch),
-                change_index: 0,
+                change_index: 4,
                 network: Network::Bitcoin,
                 fee_sat: 1_500,
                 dust_threshold_sat: DEFAULT_DUST_THRESHOLD_SAT,
@@ -884,6 +1033,156 @@ mod tests {
         assert!(psbt.unsigned_tx.output[0].script_pubkey.is_p2wpkh());
         assert!(psbt.unsigned_tx.output[1].script_pubkey.is_p2wpkh());
         assert_eq!(psbt.unsigned_tx.output[1].value.to_sat(), 298_500);
+        // Hardware wallets require bip32_derivation on change output to verify change ownership.
+        assert_eq!(psbt.outputs[1].bip32_derivation.len(), 1);
+        let (fp, path) = psbt.outputs[1].bip32_derivation.values().next().unwrap();
+        assert_eq!(fp.to_string(), "deadbeef");
+        assert_eq!(path.to_string(), "84'/0'/0'/1/4");
+    }
+
+    #[test]
+    fn populates_hardware_wallet_psbt_metadata_from_descriptors() {
+        use bitcoin::hex::DisplayHex;
+
+        let d_sh_wpkh = format!("sh(wpkh([11112222/49'/0'/0']{DEST_XPUB}/0/1))");
+        let d_wsh = format!(
+            "wsh(sortedmulti(2,[33334444/48'/0'/0'/2']{DEST_XPUB}/0/2,[55556666/48'/0'/0'/2']{DEST_XPUB}/1/2))"
+        );
+        let d_sh_wsh = format!("sh(wsh(multi(1,[77778888/48'/0'/0'/1']{DEST_XPUB}/0/3)))");
+        let d_tr = format!("tr([9999aaaa/86'/0'/0']{DEST_XPUB}/0/0)");
+
+        let spk_sh_wpkh = derive_watch_only_address(&d_sh_wpkh, 0, Network::Bitcoin)
+            .unwrap()
+            .0;
+        let spk_wsh = derive_watch_only_address(&d_wsh, 0, Network::Bitcoin)
+            .unwrap()
+            .0;
+        let spk_sh_wsh = derive_watch_only_address(&d_sh_wsh, 0, Network::Bitcoin)
+            .unwrap()
+            .0;
+        let spk_tr = derive_watch_only_address(&d_tr, 0, Network::Bitcoin)
+            .unwrap()
+            .0;
+
+        let snap = AuditSnapshot {
+            network: "bitcoin".to_string(),
+            utxos: vec![
+                UtxoRecord {
+                    outpoint: format!("{TXID_A}:0"),
+                    value_sat: 200_000,
+                    script_pubkey_hex: spk_sh_wpkh.as_bytes().to_lower_hex_string(),
+                    address: None,
+                    descriptor_hint: Some(pq_core::DescriptorHint::NestedWpkh),
+                    descriptor: Some(d_sh_wpkh),
+                    spend_history: AddressSpendHistory::default(),
+                    label: Some("hw-interop".to_string()),
+                },
+                UtxoRecord {
+                    outpoint: format!("{TXID_B}:0"),
+                    value_sat: 300_000,
+                    script_pubkey_hex: spk_wsh.as_bytes().to_lower_hex_string(),
+                    address: None,
+                    descriptor_hint: Some(pq_core::DescriptorHint::MultisigOrScript),
+                    descriptor: Some(d_wsh),
+                    spend_history: AddressSpendHistory {
+                        confirmed_spend_count: 1,
+                        has_unconfirmed_spend: false,
+                    },
+                    label: Some("hw-interop".to_string()),
+                },
+                UtxoRecord {
+                    outpoint: format!("{TXID_C}:0"),
+                    value_sat: 400_000,
+                    script_pubkey_hex: spk_sh_wsh.as_bytes().to_lower_hex_string(),
+                    address: None,
+                    descriptor_hint: Some(pq_core::DescriptorHint::NestedWsh),
+                    descriptor: Some(d_sh_wsh),
+                    spend_history: AddressSpendHistory::default(),
+                    label: Some("hw-interop".to_string()),
+                },
+                UtxoRecord {
+                    outpoint: format!("{TXID_A}:1"),
+                    value_sat: 500_000,
+                    script_pubkey_hex: spk_tr.as_bytes().to_lower_hex_string(),
+                    address: None,
+                    descriptor_hint: None,
+                    descriptor: Some(d_tr),
+                    spend_history: AddressSpendHistory::default(),
+                    label: Some("hw-interop".to_string()),
+                },
+            ],
+            labels: vec![],
+            descriptor_warnings: vec![],
+        };
+
+        let summary = audit_snapshot(&snap);
+        let raw_scripts = script_map_from_snapshot(&snap);
+        let inputs: Vec<&AssessedUtxo> = summary.utxos.iter().collect();
+
+        let dest_wsh = format!(
+            "wsh(sortedmulti(2,[33334444/48'/0'/0'/2']{DEST_XPUB}/0/*,[55556666/48'/0'/0'/2']{DEST_XPUB}/1/*))"
+        );
+        let change_wsh = format!(
+            "wsh(sortedmulti(2,[33334444/48'/0'/0'/2']{DEST_XPUB}/2/*,[55556666/48'/0'/0'/2']{DEST_XPUB}/3/*))"
+        );
+        let (dest_spk, _) = derive_watch_only_address(&dest_wsh, 0, Network::Bitcoin).unwrap();
+
+        let mut psbt = build_unsigned_psbt_with_change(
+            &inputs,
+            &raw_scripts,
+            &ChangePsbtRequest {
+                dest_spk,
+                send_amount_sat: 1_000_000,
+                change_descriptor: Some(&change_wsh),
+                change_index: 7,
+                network: Network::Bitcoin,
+                fee_sat: 5_000,
+                dust_threshold_sat: DEFAULT_DUST_THRESHOLD_SAT,
+                max_fee_sat: Some(20_000),
+            },
+        )
+        .unwrap();
+        attach_output_descriptor(&mut psbt, 0, &dest_wsh, 0).unwrap();
+
+        // Input 0: P2SH-P2WPKH
+        assert!(psbt.inputs[0].witness_utxo.is_some());
+        assert!(psbt.inputs[0].redeem_script.as_ref().unwrap().is_p2wpkh());
+        assert!(psbt.inputs[0].witness_script.is_none());
+        assert_eq!(psbt.inputs[0].bip32_derivation.len(), 1);
+        let (_, path0) = psbt.inputs[0].bip32_derivation.values().next().unwrap();
+        assert_eq!(path0.to_string(), "49'/0'/0'/0/1");
+
+        // Input 1: Native P2WSH 2-of-2 multisig
+        assert!(psbt.inputs[1].witness_utxo.is_some());
+        assert!(psbt.inputs[1].redeem_script.is_none());
+        assert!(psbt.inputs[1].witness_script.is_some());
+        assert_eq!(psbt.inputs[1].bip32_derivation.len(), 2);
+
+        // Input 2: Nested P2SH-P2WSH
+        assert!(psbt.inputs[2].witness_utxo.is_some());
+        assert!(psbt.inputs[2].redeem_script.as_ref().unwrap().is_p2wsh());
+        assert!(psbt.inputs[2].witness_script.is_some());
+        assert_eq!(psbt.inputs[2].bip32_derivation.len(), 1);
+
+        // Input 3: Taproot (witness_utxo + tap_internal_key + tap_key_origins)
+        assert!(psbt.inputs[3].witness_utxo.is_some());
+        assert!(psbt.inputs[3].tap_internal_key.is_some());
+        assert_eq!(psbt.inputs[3].tap_key_origins.len(), 1);
+
+        // Output 0 (destination P2WSH) & Output 1 (change P2WSH) both carry witness_script + bip32_derivation
+        assert!(psbt.outputs[0].witness_script.is_some());
+        assert_eq!(psbt.outputs[0].bip32_derivation.len(), 2);
+        assert!(psbt.outputs[1].witness_script.is_some());
+        assert_eq!(psbt.outputs[1].bip32_derivation.len(), 2);
+
+        // Migration plan builder also populates output 0 descriptor metadata automatically.
+        let mut cfg = MigrationPlanConfig::new(dest_wsh, 10);
+        cfg.min_risk = RiskTier::Low;
+        let plan = build_migration_plan(&summary, &raw_scripts, &cfg).unwrap();
+        assert_eq!(plan.batches.len(), 1);
+        let decoded = Psbt::deserialize(&plan.batches[0].psbt_bytes).unwrap();
+        assert!(decoded.outputs[0].witness_script.is_some());
+        assert_eq!(decoded.outputs[0].bip32_derivation.len(), 2);
     }
 
     #[test]

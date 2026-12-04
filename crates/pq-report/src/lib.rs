@@ -181,10 +181,12 @@ pub fn to_print_ready_html(
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_else(|| format!("{:?}", u.assessment.script_class));
         let label = u.privacy_label.as_deref().unwrap_or("—");
+        let addr = u.address.as_deref().unwrap_or("—");
         let _ = write!(
             utxo_rows,
-            "<tr><td class=\"mono\">{}</td><td>{}</td><td><span class=\"badge badge-{}\">{}</span></td><td>{} sat</td><td>{}</td></tr>",
+            "<tr><td class=\"mono\">{}</td><td class=\"mono\">{}</td><td>{}</td><td><span class=\"badge badge-{}\">{}</span></td><td>{} sat</td><td>{}</td></tr>",
             html_escape(&u.outpoint),
+            html_escape(addr),
             html_escape(&class_str),
             html_escape(&tier.to_lowercase()),
             html_escape(&tier),
@@ -213,17 +215,28 @@ pub fn to_print_ready_html(
                 html_escape(&b.unsigned_txid)
             );
         }
+        let change_note = plan
+            .change_descriptor
+            .as_deref()
+            .map(|ch| {
+                format!(
+                    " &bull; Change descriptor: <code>{}</code>",
+                    html_escape(ch)
+                )
+            })
+            .unwrap_or_default();
         let _ = write!(
             plan_section,
             r#"<section>
   <h2>Unsigned Migration Plan (BIP 174 PSBTs)</h2>
-  <p>Target descriptor: <code>{}</code> &bull; Fee rate: <strong>{} sat/vB</strong> &bull; Total fee: <strong>{} sat</strong> &bull; Skipped dust UTXOs: <strong>{}</strong></p>
+  <p>Target descriptor: <code>{}</code>{} &bull; Fee rate: <strong>{} sat/vB</strong> &bull; Total fee: <strong>{} sat</strong> &bull; Skipped dust UTXOs: <strong>{}</strong></p>
   <table>
     <thead><tr><th>Batch</th><th>Privacy Cluster</th><th>Inputs</th><th>Output</th><th>Fee</th><th>Destination</th><th>Unsigned TxID</th></tr></thead>
     <tbody>{}</tbody>
   </table>
 </section>"#,
             html_escape(&plan.destination_descriptor),
+            change_note,
             plan.fee_rate_sat_vb,
             plan.total_fee_sat,
             plan.skipped_utxos.len(),
@@ -241,6 +254,7 @@ pub fn to_print_ready_html(
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>btc-pq-auditor — Cryptographic Exposure Report</title>
 <style>
@@ -299,7 +313,7 @@ pub fn to_print_ready_html(
   <section>
     <h2>Audited UTXOs</h2>
     <table>
-      <thead><tr><th>Outpoint</th><th>Script</th><th>Risk Tier</th><th>Value</th><th>Privacy Label</th></tr></thead>
+      <thead><tr><th>Outpoint</th><th>Address</th><th>Script</th><th>Risk Tier</th><th>Value</th><th>Privacy Label</th></tr></thead>
       <tbody>{}</tbody>
     </table>
   </section>
@@ -343,6 +357,7 @@ mod tests {
                         .to_string(),
                 address: None,
                 descriptor_hint: None,
+                descriptor: None,
                 spend_history: AddressSpendHistory::default(),
                 label: Some("=danger<script>".to_string()),
             }],
@@ -370,5 +385,56 @@ mod tests {
         assert!(html.contains("500 sat/vB"));
         assert!(!html.contains("<script>"));
         assert!(html.contains("&lt;script&gt;"));
+    }
+
+    #[test]
+    fn escapes_xss_payloads_in_bip329_labels_descriptors_and_addresses() {
+        use pq_core::{Bip329Record, Bip329Type};
+
+        let outpoint = "2222222222222222222222222222222222222222222222222222222222222222:0";
+        let snap = AuditSnapshot {
+            network: "bitcoin\"><script>alert('net')</script>".to_string(),
+            utxos: vec![UtxoRecord {
+                outpoint: outpoint.to_string(),
+                value_sat: 500_000,
+                script_pubkey_hex:
+                    "5120a398a6f7f98d0db24a4288a9024c68617a368a4d5c9f1f565656565656565656"
+                        .to_string(),
+                address: Some("\"><img src=x onerror=alert(1)>".to_string()),
+                descriptor_hint: None,
+                descriptor: None,
+                spend_history: AddressSpendHistory::default(),
+                label: None,
+            }],
+            labels: vec![Bip329Record {
+                record_type: Bip329Type::Output,
+                reference: outpoint.to_string(),
+                label: Some("<script>alert(1)</script>".to_string()),
+                origin: None,
+                spendable: Some(true),
+            }],
+            descriptor_warnings: vec!["<b>warn</b><script>alert(2)</script>".to_string()],
+        };
+
+        let summary = audit_snapshot(&snap);
+        let sim = simulate_crisis_fees(&summary, ScriptClass::P2wpkh, &[1, 10, 50, 200, 500]);
+        let raw_scripts = script_map_from_snapshot(&snap);
+        let cfg = MigrationPlanConfig::new(format!("wpkh({DEST_XPUB}/<0;1>/*)"), 10);
+        let mut plan = build_migration_plan(&summary, &raw_scripts, &cfg).unwrap();
+        // Also simulate an untrusted descriptor/address string in rendered plan metadata.
+        plan.destination_descriptor
+            .push_str("<script>alert('desc')</script>");
+        plan.batches[0].destination_address =
+            Some("bc1q\"><script>alert('addr')</script>".to_string());
+
+        let html = to_print_ready_html(&summary, &sim, Some(&plan));
+        assert!(html.contains("Content-Security-Policy"));
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("<img "));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"));
+        assert!(html.contains("&lt;script&gt;alert(&#39;desc&#39;)&lt;/script&gt;"));
+        assert!(html.contains("&lt;script&gt;alert(&#39;addr&#39;)&lt;/script&gt;"));
+        assert!(html.contains("&lt;b&gt;warn&lt;/b&gt;&lt;script&gt;alert(2)&lt;/script&gt;"));
     }
 }

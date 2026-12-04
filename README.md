@@ -75,6 +75,60 @@ btc-pq-auditor/
 
 ---
 
+## Live Web Checker (No Install Required)
+
+Use the browser-based single-address & offline-JSON inspector powered directly by `pq-core` compiled to WebAssembly:
+
+- **Live URL:** https://tamtunnel.github.io/btc-pq-auditor/
+- **Supported modes:**
+  1. **Public Esplora (`mempool.space/api`)** — explicit privacy notice before any lookup.
+  2. **Custom Self-Hosted Esplora** — point to your own HTTPS/CORS-enabled Esplora node.
+  3. **100% Offline Paste Mode** — paste a raw address, `scriptPubKey` hex, or `AuditSnapshot` JSON with zero network calls.
+
+For full-wallet `xpub` / descriptor audits, Electrum/Esplora scanning, and unsigned BIP 174 PSBT generation, use the local `pq-cli` binary below.
+
+---
+
+## Download Prebuilt CLI Binaries
+
+Prebuilt `pq-cli` binaries and `SHA256SUMS.txt` checksums are published on the [GitHub Releases](https://github.com/TamTunnel/btc-pq-auditor/releases) page for every `v*` tag:
+
+| Platform | Target Triple | Archive |
+| --- | --- | --- |
+| Linux (`x86_64`) | `x86_64-unknown-linux-gnu` | `pq-cli-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS (Apple Silicon) | `aarch64-apple-darwin` | `pq-cli-<version>-aarch64-apple-darwin.tar.gz` |
+| macOS (Intel) | `x86_64-apple-darwin` | `pq-cli-<version>-x86_64-apple-darwin.tar.gz` |
+| Windows (`x86_64`) | `x86_64-pc-windows-msvc` | `pq-cli-<version>-x86_64-pc-windows-msvc.zip` |
+
+Verify the checksum before running:
+
+```bash
+# macOS / Linux
+sha256sum -c SHA256SUMS.txt --ignore-missing   # Linux
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing  # macOS (or compare against `shasum -a 256 pq-cli-*.tar.gz`)
+
+# Extract & run
+tar -xzf pq-cli-<version>-<target>.tar.gz
+./pq-cli --help
+```
+
+### Quick CLI Usage
+```bash
+# 1. Offline single address / scriptPubKey check
+pq-cli check --target bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297
+
+# 2. Local Electrum or Esplora audit with BIP 329 labels
+pq-cli audit --electrum ssl://electrum.example:50002 --descriptor "wpkh(xpub.../<0;1>/*)" --bip329-labels labels.jsonl
+
+# 3. Generate privacy-isolated unsigned PSBTs (.psbt + .psbt.b64)
+pq-cli plan --offline-snapshot snapshot.json --dest-descriptor "wpkh(zpub...)" --fee-rate 12 --out-dir ./migration-plan
+
+# 4. Export JSON, Tax-Lot CSV, and print-ready HTML report
+pq-cli report --offline-snapshot snapshot.json --dest-descriptor "wpkh(zpub...)" --format all --out-dir ./audit-report
+```
+
+---
+
 ## Reproducible Build & Verification
 
 ### Prerequisites
