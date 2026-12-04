@@ -1,0 +1,9 @@
+/target/
+**/*.rs.bk
+*.psbt
+*.db
+*.sqlite
+.DS_Store
+node_modules/
+apps/web-checker/dist/
+apps/web-checker/pkg/

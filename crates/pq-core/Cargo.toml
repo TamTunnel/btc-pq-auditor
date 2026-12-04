@@ -1,0 +1,13 @@
+[package]
+name = "pq-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure zero-IO quantum-exposure classifier, descriptor analyzer, BIP 329 parser, and fee simulator for Bitcoin UTXOs"
+
+[dependencies]
+bitcoin.workspace = true
+miniscript.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

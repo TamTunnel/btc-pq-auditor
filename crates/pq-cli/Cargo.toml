@@ -1,0 +1,17 @@
+[package]
+name = "pq-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local-first zero-custody CLI for auditing Bitcoin UTXO quantum exposure"
+
+[[bin]]
+name = "pq-cli"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+pq-chain.workspace = true
+pq-core.workspace = true
+pq-planner.workspace = true
+pq-report.workspace = true

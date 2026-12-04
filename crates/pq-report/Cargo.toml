@@ -1,0 +1,11 @@
+[package]
+name = "pq-report"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic JSON, Tax-Lot CSV, and self-contained print-ready HTML exporters"
+
+[dependencies]
+pq-core.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

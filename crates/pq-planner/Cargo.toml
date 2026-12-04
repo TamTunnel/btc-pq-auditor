@@ -1,0 +1,11 @@
+[package]
+name = "pq-planner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Privacy cluster isolation, fee-throttled batching, and unsigned BIP 174 PSBT builder"
+
+[dependencies]
+bitcoin.workspace = true
+pq-core.workspace = true
+thiserror.workspace = true
