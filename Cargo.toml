@@ -17,12 +17,14 @@ repository = "https://github.com/TamTunnel/btc-pq-auditor"
 rust-version = "1.80"
 
 [workspace.dependencies]
-bitcoin = { version = "0.32", features = ["serde"] }
+bitcoin = { version = "0.32", features = ["serde", "base64"] }
 miniscript = { version = "13.2", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 clap = { version = "4.5", features = ["derive"] }
+electrum-client = { version = "0.25", default-features = false, features = ["use-rustls-ring"] }
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
 pq-core = { path = "crates/pq-core" }
 pq-chain = { path = "crates/pq-chain" }
 pq-planner = { path = "crates/pq-planner" }

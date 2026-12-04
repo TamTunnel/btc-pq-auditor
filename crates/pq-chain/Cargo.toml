@@ -6,7 +6,10 @@ license.workspace = true
 description = "Stateless read-only chain adapters (Electrum, Esplora, Bitcoin Core RPC, Offline JSON) producing AuditSnapshot"
 
 [dependencies]
+bitcoin.workspace = true
+electrum-client.workspace = true
 pq-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+ureq.workspace = true

@@ -21,8 +21,9 @@ pub use audit::{audit_snapshot, AuditSnapshot, AuditSummary, TierSummary, UtxoRe
 pub use bip329::{parse_bip329_jsonl, serialize_bip329_jsonl, Bip329Record, Bip329Type};
 pub use classifier::{classify_address, classify_input_str, classify_script, classify_script_hex};
 pub use descriptor::{
-    analyze_descriptor, check_destination_safety, derive_watch_only_scripts, DescriptorAnalysis,
-    DestinationSafety,
+    analyze_descriptor, check_destination_safety, derive_watch_only_address,
+    derive_watch_only_scripts, normalize_slip132_xpub, normalize_to_descriptors,
+    DescriptorAnalysis, DestinationSafety,
 };
 pub use fees::{
     estimate_migration_vbytes, simulate_crisis_fees, CrisisFeePoint, CrisisSimulation,

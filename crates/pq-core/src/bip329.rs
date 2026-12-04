@@ -93,4 +93,13 @@ mod tests {
         let reparsed = parse_bip329_jsonl(&re_encoded).unwrap();
         assert_eq!(parsed, reparsed);
     }
+
+    #[test]
+    fn rejects_private_keys_inside_bip329_records() {
+        let bad = r#"{"type":"xpub","ref":"xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi","label":"oops"}"#;
+        assert!(matches!(
+            parse_bip329_jsonl(bad),
+            Err(PqCoreError::PrivateKeyRejected { kind: "xprv" })
+        ));
+    }
 }
